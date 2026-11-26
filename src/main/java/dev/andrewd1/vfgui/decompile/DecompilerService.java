@@ -154,7 +154,9 @@ public final class DecompilerService {
             if (cn != null) pathByName.putIfAbsent(cn, p);
         }
         ArchiveContextSource source = ArchiveContextSource.source(archive, classPaths, saver -> new CaptureSink(out, pathByName));
-        BaseDecompiler decompiler = new BaseDecompiler(NoopSaver.INSTANCE, opts.toVineflowerMap(), new Logger(messageListener));
+        Map<String, Object> props = opts.toVineflowerMap();
+        props.putAll(archive.decompilerProperties());
+        BaseDecompiler decompiler = new BaseDecompiler(NoopSaver.INSTANCE, props, new Logger(messageListener));
         decompiler.addSource(source);
         decompiler.addLibrary(ArchiveContextSource.library(archive));
         decompiler.decompileContext();

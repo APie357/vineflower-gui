@@ -39,6 +39,16 @@ public final class ArchiveTreeModel extends DefaultTreeModel {
         return node;
     }
 
+    /** Replaces an archive's node in place (same position), e.g. after applying mappings. */
+    public DefaultMutableTreeNode replaceArchive(Archive old, Archive replacement) {
+        DefaultMutableTreeNode oldNode = archiveNode(old);
+        int index = oldNode == null ? rootNode().getChildCount() : rootNode().getIndex(oldNode);
+        if (oldNode != null) removeNodeFromParent(oldNode);
+        DefaultMutableTreeNode node = buildArchiveNode(replacement);
+        insertNodeInto(node, rootNode(), index);
+        return node;
+    }
+
     public void removeArchive(Archive archive) {
         DefaultMutableTreeNode n = archiveNode(archive);
         if (n != null) removeNodeFromParent(n);

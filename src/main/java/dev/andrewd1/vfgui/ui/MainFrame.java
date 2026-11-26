@@ -6,6 +6,9 @@ import com.formdev.flatlaf.FlatLightLaf;
 import dev.andrewd1.vfgui.decompile.DecompilerOptions;
 import dev.andrewd1.vfgui.decompile.DecompilerService;
 import dev.andrewd1.vfgui.decompile.ExportService;
+import dev.andrewd1.vfgui.mapping.MappingLoader;
+import dev.andrewd1.vfgui.mapping.Mappings;
+import dev.andrewd1.vfgui.mapping.RemappedArchive;
 import dev.andrewd1.vfgui.model.Archive;
 import dev.andrewd1.vfgui.model.ClassFileArchive;
 import dev.andrewd1.vfgui.model.ClassFiles;
@@ -366,6 +369,15 @@ public final class MainFrame extends JFrame {
         search.add(item("Search Decompiled Source…", e -> openSearch(SearchDialog.Mode.SOURCE)));
         bar.add(search);
 
+        JMenu mappingsMenu = new JMenu("Mappings");
+        mappingsMenu.setMnemonic('M');
+        mappingsMenu.add(item("Load Mappings…", ks(KeyEvent.VK_M, MENU | InputEvent.SHIFT_DOWN_MASK), e -> loadMappings()));
+        mappingsMenu.add(item("Change Direction…", e -> changeMappingDirection()));
+        mappingsMenu.add(item("Remove Mappings", e -> removeMappings(contextArchive())));
+        mappingsMenu.addSeparator();
+        mappingsMenu.add(item("Mapping Info…", e -> mappingInfo()));
+        bar.add(mappingsMenu);
+
         JMenu view = new JMenu("View");
         view.setMnemonic('V');
         darkItem.addActionListener(e -> setDarkTheme(darkItem.isSelected()));
@@ -423,6 +435,11 @@ public final class MainFrame extends JFrame {
         m.add(item("Copy Path", e -> copyToClipboard(it.path().isEmpty() ? it.archive().file().getPath() : it.path())));
         m.addSeparator();
         m.add(item("Save All Sources…", e -> saveAllSources()));
+        m.add(item("Load Mappings…", e -> loadMappings()));
+        if (it.archive() instanceof RemappedArchive r) {
+            m.add(item("Change Mapping Direction…", e -> changeMappingDirection()));
+            m.add(item("Remove Mappings", e -> removeMappings(r)));
+        }
         m.add(item("Close Archive", e -> closeArchive(it.archive())));
         m.show(tree, x, y);
     }
@@ -499,6 +516,10 @@ public final class MainFrame extends JFrame {
                     if (a instanceof ClassFileArchive && classes == 1) {
                         openEntry(a, a.outerClassPaths().getFirst());
                         selectNode(treeModel.find(a, a.outerClassPaths().getFirst()));
+                    }
+                    Settings.RememberedMappings rm = remember ? settings.recallMappings(abs) : null;
+                    if (rm != null && rm.file().exists()) {
+                        applyMappings(a, rm.file(), rm.from(), rm.to(), false);
                     }
                 } catch (Exception ex) {
                     Throwable t = ex.getCause() != null ? ex.getCause() : ex;
@@ -695,6 +716,216 @@ public final class MainFrame extends JFrame {
         } catch (IOException ignored) {
         }
         status("Closed " + a.name());
+        updateTitle();
+    }
+
+    // ---- mappings ------------------------------------------------------------------------------
+
+    private Archive pickArchive(String title) {
+        Archive a = contextArchive();
+        if (a != null || archives.isEmpty()) return a;
+        Object choice = JOptionPane.showInputDialog(this, "Archive:", title, JOptionPane.PLAIN_MESSAGE, null,
+                archives.toArray(), archives.getFirst());
+        return choice instanceof Archive chosen ? chosen : null;
+    }
+
+    private void loadMappings() {
+        Archive target = pickArchive("Load Mappings");
+        if (target == null) {
+            if (archives.isEmpty()) JOptionPane.showMessageDialog(this, "Open a jar or class file first.", APP, JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        JFileChooser fc = new JFileChooser(settings.lastMappingDirectory());
+        fc.setDialogTitle("Load Mappings for " + baseOf(target).name());
+        fc.setFileSelectionMode(JFileChooser.FILES_AND_DIRECTORIES);
+        fc.addChoosableFileFilter(new FileNameExtensionFilter(
+                "Mapping files (Tiny, Enigma, ProGuard/R8, SRG, TSRG, CSRG, XSRG, JAM, JOBF, Recaf, IntelliJ, Parchment, zip/jar)",
+                "tiny", "tinyv2", "mapping", "mappings", "txt", "srg", "tsrg", "tsrg2", "csrg", "xsrg", "jam", "jobf",
+                "xml", "json", "zip", "jar"));
+        fc.setAcceptAllFileFilterUsed(true);
+        fc.setFileFilter(fc.getChoosableFileFilters()[fc.getChoosableFileFilters().length - 1]);
+        if (fc.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) return;
+        settings.setLastMappingDirectory(fc.getCurrentDirectory());
+        applyMappings(target, fc.getSelectedFile(), null, null, true);
+    }
+
+    private static Archive baseOf(Archive a) {
+        return a instanceof RemappedArchive r ? r.base() : a;
+    }
+
+    /**
+     * Loads a mapping file and applies it to {@code target} (replacing mappings already applied).
+     * When {@code from}/{@code to} are null the direction is detected, asking the user if it is unclear.
+     */
+    private void applyMappings(Archive target, File file, String from, String to, boolean interactive) {
+        Archive base = baseOf(target);
+        setBusy(true, "Loading mappings " + file.getName() + "…");
+        new SwingWorker<Object[], Void>() {
+            @Override
+            protected Object[] doInBackground() throws Exception {
+                MappingLoader.MappingSet set = MappingLoader.load(file.toPath());
+                Mappings.Suggestion s = Mappings.suggest(set, base);
+                return new Object[]{set, s};
+            }
+
+            @Override
+            protected void done() {
+                setBusy(false, null);
+                MappingLoader.MappingSet set;
+                Mappings.Suggestion s;
+                try {
+                    Object[] r = get();
+                    set = (MappingLoader.MappingSet) r[0];
+                    s = (Mappings.Suggestion) r[1];
+                } catch (Exception ex) {
+                    mappingError(file, ex, interactive);
+                    return;
+                }
+                String f = from;
+                String t = to;
+                if (f == null || t == null || !set.namespaces().contains(f) || !set.namespaces().contains(t)) {
+                    f = s.from();
+                    t = s.to();
+                    boolean ask = set.namespaces().size() > 2 || !s.confident();
+                    if (ask && interactive) {
+                        String[] chosen = NamespaceDialog.choose(MainFrame.this, base.name(), set, s);
+                        if (chosen == null) {
+                            status("Mappings not applied");
+                            return;
+                        }
+                        f = chosen[0];
+                        t = chosen[1];
+                    }
+                }
+                buildRemapped(target, base, set, f, t, interactive);
+            }
+        }.execute();
+    }
+
+    private void buildRemapped(Archive current, Archive base, MappingLoader.MappingSet set, String from, String to, boolean interactive) {
+        setBusy(true, "Applying " + set.displayName() + "…");
+        new SwingWorker<RemappedArchive, Void>() {
+            @Override
+            protected RemappedArchive doInBackground() throws Exception {
+                RemappedArchive r = new RemappedArchive(base, new Mappings(set, from, to));
+                r.entries();
+                return r;
+            }
+
+            @Override
+            protected void done() {
+                setBusy(false, null);
+                RemappedArchive r;
+                try {
+                    r = get();
+                } catch (Exception ex) {
+                    mappingError(set.source().toFile(), ex, interactive);
+                    return;
+                }
+                if (!archives.contains(current)) return; // closed meanwhile
+                replaceArchive(current, r);
+                settings.rememberMappings(base.file(), set.source().toFile(), from, to);
+                int classes = (int) base.entries().stream().filter(base::isClass).count();
+                status("Applied " + r.mappings().describe() + ": renamed " + r.renamedClasses() + " of " + classes + " classes");
+                if (interactive && r.renamedClasses() == 0 && !r.mappings().hasArgs()) {
+                    JOptionPane.showMessageDialog(MainFrame.this,
+                            "The mappings were applied, but no class in " + base.name() + " was renamed.\n"
+                                    + "If members or referenced classes are not renamed either, try Mappings → Change Direction.",
+                            APP, JOptionPane.INFORMATION_MESSAGE);
+                }
+            }
+        }.execute();
+    }
+
+    private void mappingError(File file, Exception ex, boolean interactive) {
+        Throwable t = ex.getCause() != null ? ex.getCause() : ex;
+        status("Could not load mappings " + file.getName());
+        String msg = "Could not load mappings from " + file.getName() + ":\n" + (t.getMessage() != null ? t.getMessage() : t.toString());
+        if (interactive) JOptionPane.showMessageDialog(this, msg, APP, JOptionPane.ERROR_MESSAGE);
+        else onDecompilerMessage("WARN: " + msg);
+    }
+
+    private void changeMappingDirection() {
+        if (!(contextArchive() instanceof RemappedArchive r)) {
+            JOptionPane.showMessageDialog(this, "Select an archive with mappings applied.", APP, JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        MappingLoader.MappingSet set = r.mappings().set();
+        Mappings.Suggestion s = new Mappings.Suggestion(r.mappings().from(), r.mappings().to(), Mappings.suggest(set, r.base()).matches());
+        String[] chosen = NamespaceDialog.choose(this, r.base().name(), set, s);
+        if (chosen != null) buildRemapped(r, r.base(), set, chosen[0], chosen[1], true);
+    }
+
+    private void removeMappings(Archive a) {
+        if (!(a instanceof RemappedArchive r)) return;
+        replaceArchive(r, r.base());
+        settings.forgetMappings(r.base().file());
+        status("Removed mappings from " + r.base().name());
+    }
+
+    private void mappingInfo() {
+        Archive a = contextArchive();
+        if (!(a instanceof RemappedArchive r)) {
+            JOptionPane.showMessageDialog(this, a == null ? "No archive selected." : a.name() + " has no mappings applied.",
+                    "Mapping Info", JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        Mappings m = r.mappings();
+        MappingLoader.MappingSet set = m.set();
+        JOptionPane.showMessageDialog(this, "<html><table>"
+                        + row("Archive", r.base().file().getPath())
+                        + row("Mappings", set.source().toString())
+                        + row("Format", set.formatName())
+                        + row("Namespaces", String.join(", ", set.namespaces()))
+                        + row("Applied", m.from() + " → " + m.to())
+                        + row("Classes in mappings", String.valueOf(set.classCount()))
+                        + row("Classes renamed", String.valueOf(r.renamedClasses()))
+                        + row("Parameter names", m.hasArgs() ? "yes" : "no")
+                        + row("Comments → javadoc", m.hasComments() ? "yes" : "no")
+                        + "</table></html>",
+                "Mapping Info", JOptionPane.INFORMATION_MESSAGE);
+    }
+
+    private static String row(String k, String v) {
+        return "<tr><td><b>" + k + "</b></td><td>" + v.replace("&", "&amp;").replace("<", "&lt;") + "</td></tr>";
+    }
+
+    /** Swaps an archive for another view of the same file, keeping its tree position and reopening its tabs. */
+    private void replaceArchive(Archive old, Archive replacement) {
+        List<String> openBasePaths = new ArrayList<>();
+        String selectedBasePath = null;
+        SourceTab current = currentTab();
+        for (int i = tabs.getTabCount() - 1; i >= 0; i--) {
+            if (tabs.getComponentAt(i) instanceof SourceTab t && t.archive == old) {
+                String bp = old instanceof RemappedArchive r ? r.basePath(t.path) : t.path;
+                openBasePaths.addFirst(bp);
+                if (t == current) selectedBasePath = bp;
+                closeTab(i);
+            }
+        }
+        archives.set(archives.indexOf(old), replacement);
+        service.forget(old);
+        DefaultMutableTreeNode node = treeModel.replaceArchive(old, replacement);
+        TreePath path = new TreePath(node.getPath());
+        tree.expandPath(path);
+        DefaultMutableTreeNode n = node;
+        while (n.getChildCount() == 1 && !n.getFirstChild().isLeaf()) {
+            n = (DefaultMutableTreeNode) n.getFirstChild();
+            tree.expandPath(new TreePath(n.getPath()));
+        }
+        SourceTab select = null;
+        for (String bp : openBasePaths) {
+            String p = replacement instanceof RemappedArchive r ? r.mappedPath(bp) : bp;
+            if (p == null) continue;
+            SourceTab t = openEntry(replacement, p);
+            if (bp.equals(selectedBasePath)) select = t;
+        }
+        if (select != null) {
+            tabs.setSelectedComponent(select);
+            revealInTree(select);
+        } else {
+            tree.setSelectionPath(path);
+        }
         updateTitle();
     }
 

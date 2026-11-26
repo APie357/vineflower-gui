@@ -121,6 +121,11 @@ public abstract class Archive implements Closeable {
         this.pathToClass = reverse;
     }
 
+    /** Extra properties passed to Vineflower when decompiling this archive (e.g. a javadoc provider). */
+    public Map<String, Object> decompilerProperties() {
+        return Map.of();
+    }
+
     /** A stable id used for tab/cache keys. */
     public String id() {
         return file.getAbsolutePath();

@@ -18,6 +18,9 @@ dependencies {
     implementation("org.vineflower:vineflower:$vineflowerVersion")
     implementation("com.formdev:flatlaf:3.8")
     implementation("com.fifesoft:rsyntaxtextarea:3.6.0")
+    implementation("net.fabricmc:mapping-io:0.9.2")
+    implementation("org.ow2.asm:asm:9.11.1")
+    implementation("org.ow2.asm:asm-commons:9.11.1")
 
     testImplementation(platform("org.junit:junit-bom:6.1.3"))
     testImplementation("org.junit.jupiter:junit-jupiter")

@@ -16,6 +16,35 @@ public final class Settings {
     private static final int MAX_RECENT = 10;
     private final Preferences root = Preferences.userRoot().node("dev/andrewd1/vfgui");
     private final Preferences options = root.node("decompiler-options");
+    private final Preferences mappings = root.node("archive-mappings");
+
+    /** Mappings remembered for an archive, re-applied when it is opened again. */
+    public record RememberedMappings(File file, String from, String to) {}
+
+    private static String key(File archive) {
+        try {
+            byte[] h = java.security.MessageDigest.getInstance("SHA-1")
+                    .digest(archive.getAbsolutePath().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            return java.util.HexFormat.of().formatHex(h);
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    public void rememberMappings(File archive, File mappingFile, String from, String to) {
+        mappings.put(key(archive), mappingFile.getAbsolutePath() + "\n" + from + "\n" + to);
+    }
+
+    public void forgetMappings(File archive) {
+        mappings.remove(key(archive));
+    }
+
+    public RememberedMappings recallMappings(File archive) {
+        String v = mappings.get(key(archive), null);
+        if (v == null) return null;
+        String[] parts = v.split("\n");
+        return parts.length == 3 ? new RememberedMappings(new File(parts[0]), parts[1], parts[2]) : null;
+    }
 
     public boolean darkTheme() {
         return root.getBoolean("darkTheme", false);
@@ -68,6 +97,15 @@ public final class Settings {
 
     public void setLastDirectory(File dir) {
         if (dir != null) root.put("lastDir", dir.getAbsolutePath());
+    }
+
+    public File lastMappingDirectory() {
+        String p = root.get("lastMappingDir", null);
+        return p == null ? lastDirectory() : new File(p);
+    }
+
+    public void setLastMappingDirectory(File dir) {
+        if (dir != null) root.put("lastMappingDir", dir.getAbsolutePath());
     }
 
     public Rectangle windowBounds() {

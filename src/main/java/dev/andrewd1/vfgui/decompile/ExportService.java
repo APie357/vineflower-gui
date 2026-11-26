@@ -58,7 +58,7 @@ public final class ExportService {
 
     /** Suggested output name: foo.jar -> foo-sources.zip */
     public static String suggestedName(Archive archive) {
-        String n = archive.name();
+        String n = archive.file().getName();
         int dot = n.lastIndexOf('.');
         String base = dot > 0 ? n.substring(0, dot) : n;
         if (archive.entries().size() == 1) {

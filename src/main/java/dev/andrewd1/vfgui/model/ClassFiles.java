@@ -10,7 +10,8 @@ import java.util.List;
 public final class ClassFiles {
     private ClassFiles() {}
 
-    public record Info(String className, int majorVersion, List<String> stringConstants) {}
+    public record Info(String className, int majorVersion, List<String> stringConstants,
+                       String superName, List<String> interfaces, List<String> classRefs) {}
 
     public static Info parse(byte[] bytes) throws IOException {
         try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(bytes))) {
@@ -40,11 +41,20 @@ public final class ClassFiles {
             in.readUnsignedShort(); // access flags
             int thisClass = in.readUnsignedShort();
             String name = utf8[classRef[thisClass]];
+            int superClass = in.readUnsignedShort();
+            String superName = superClass == 0 ? null : utf8[classRef[superClass]];
+            int ifaceCount = in.readUnsignedShort();
+            List<String> interfaces = new ArrayList<>(ifaceCount);
+            for (int i = 0; i < ifaceCount; i++) interfaces.add(utf8[classRef[in.readUnsignedShort()]]);
             List<String> strings = new ArrayList<>(stringRefs.size());
             for (int ref : stringRefs) {
                 if (ref > 0 && ref < count && utf8[ref] != null) strings.add(utf8[ref]);
             }
-            return new Info(name, major, strings);
+            List<String> refs = new ArrayList<>();
+            for (int i = 1; i < count; i++) {
+                if (classRef[i] > 0 && utf8[classRef[i]] != null && !utf8[classRef[i]].startsWith("[")) refs.add(utf8[classRef[i]]);
+            }
+            return new Info(name, major, strings, superName, interfaces, refs);
         }
     }
 
