@@ -5,7 +5,8 @@ plugins {
 }
 
 group = "dev.andrewd1.vfgui"
-version = "1.0.0"
+// CI passes -PappVersion=<tag without the leading v>.
+version = (findProperty("appVersion") as String?) ?: "1.0.0-SNAPSHOT"
 
 repositories {
     mavenCentral()
@@ -47,6 +48,10 @@ application {
 tasks.shadowJar {
     archiveFileName = "vineflower-gui.jar"
     mergeServiceFiles()
+    from(rootDir) {
+        include("LICENSE", "NOTICE", "THIRD-PARTY-NOTICES.md")
+        into("META-INF/vineflower-gui")
+    }
 }
 
 tasks.test {

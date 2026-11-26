@@ -1,0 +1,171 @@
+name: Release
+
+# Push a tag like v1.2.3 to build and publish a GitHub release.
+# Run it manually (workflow_dispatch) to build the artifacts without releasing.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  JAVA_VERSION: "25"
+  APP_NAME: VineflowerGUI
+  MAIN_CLASS: dev.andrewd1.vfgui.Main
+  # Full Java SE module set, not just what the GUI needs (java.base, java.desktop, java.prefs):
+  # Vineflower reads the bundled runtime's classes for type information, so more modules means better output.
+  JLINK_MODULES: java.se,jdk.unsupported
+
+jobs:
+  jar:
+    name: Standalone jar
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Determine version
+        id: version
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            v="${GITHUB_REF_NAME#v}"
+            if [[ ! "$v" =~ ^[1-9][0-9]*\.[0-9]+\.[0-9]+([-.+][0-9A-Za-z.-]+)?$ ]]; then
+              echo "::error::Tag must look like v1.2.3 (major version >= 1; macOS bundles require it)"
+              exit 1
+            fi
+          else
+            v="1.0.0-dev.${GITHUB_RUN_NUMBER}"
+          fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Build and test
+        run: ./gradlew build shadowJar -PappVersion=${{ steps.version.outputs.version }}
+
+      - name: Rename jar
+        run: cp build/libs/vineflower-gui.jar "vineflower-gui-${{ steps.version.outputs.version }}.jar"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: jar
+          path: vineflower-gui-${{ steps.version.outputs.version }}.jar
+          if-no-files-found: error
+
+  bundle:
+    name: JRE bundle (${{ matrix.label }})
+    needs: jar
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            label: linux-x64
+          - os: ubuntu-24.04-arm
+            label: linux-aarch64
+          - os: windows-latest
+            label: windows-x64
+          - os: windows-11-arm
+            label: windows-aarch64
+          - os: macos-latest
+            label: macos-aarch64
+          - os: macos-26-intel
+            label: macos-x64
+    runs-on: ${{ matrix.os }}
+    env:
+      VERSION: ${{ needs.jar.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: jar
+          path: input
+
+      - name: Build app image with bundled JRE
+        shell: bash
+        run: |
+          mv "input/vineflower-gui-$VERSION.jar" input/vineflower-gui.jar
+          # jpackage only accepts a numeric version (no -dev/-rc suffix).
+          numeric="${VERSION%%[-+]*}"
+          jpackage --type app-image \
+            --name "$APP_NAME" \
+            --app-version "$numeric" \
+            --vendor "Vineflower GUI" \
+            --description "JD-GUI style Java decompiler powered by Vineflower" \
+            --input input \
+            --main-jar vineflower-gui.jar \
+            --main-class "$MAIN_CLASS" \
+            --add-modules "$JLINK_MODULES" \
+            --jlink-options "--strip-debug --no-man-pages --no-header-files --compress=zip-9" \
+            --dest dist
+
+      - name: Archive (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          cp LICENSE NOTICE THIRD-PARTY-NOTICES.md "dist/$APP_NAME/"
+          tar -C dist -czf "vineflower-gui-$VERSION-${{ matrix.label }}.tar.gz" "$APP_NAME"
+
+      - name: Archive (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p "dist/pkg"
+          mv "dist/$APP_NAME.app" dist/pkg/
+          cp LICENSE NOTICE THIRD-PARTY-NOTICES.md dist/pkg/
+          ditto -c -k --sequesterRsrc dist/pkg "vineflower-gui-$VERSION-${{ matrix.label }}.zip"
+
+      - name: Archive (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Copy-Item LICENSE, NOTICE, THIRD-PARTY-NOTICES.md "dist/$env:APP_NAME/"
+          Compress-Archive -Path "dist/$env:APP_NAME" -DestinationPath "vineflower-gui-$env:VERSION-${{ matrix.label }}.zip"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bundle-${{ matrix.label }}
+          path: vineflower-gui-${{ env.VERSION }}-${{ matrix.label }}.*
+          if-no-files-found: error
+
+  release:
+    name: Publish release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [jar, bundle]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Checksums
+        working-directory: artifacts
+        run: sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          prerelease=""
+          [[ "$TAG" == *-* ]] && prerelease="--prerelease"
+          gh release create "$TAG" artifacts/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Vineflower GUI ${TAG#v}" \
+            --generate-notes $prerelease

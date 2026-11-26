@@ -16,6 +16,19 @@ A JD-GUI-style desktop viewer for Java bytecode, powered by the
 - **Decompiler options** dialog, generated from Vineflower's own option metadata, including plugin options.
 - Light and dark themes (FlatLaf), zoom (Ctrl+= / Ctrl+- / Ctrl+0), recent files, and remembered window layout.
 
+## Download
+
+Every [release](https://github.com/APie357/vineflower-gui/releases) includes:
+
+- `vineflower-gui-<version>.jar`: a standalone jar that runs anywhere with Java 21+ (`java -jar vineflower-gui-<version>.jar`).
+- A bundle with its own Java runtime, so no Java install is needed:
+  - Linux (x64, aarch64): `.tar.gz`. Extract it and run `VineflowerGUI/bin/VineflowerGUI`.
+  - Windows (x64, aarch64): `.zip`. Extract it and run `VineflowerGUI\VineflowerGUI.exe`.
+  - macOS (Apple Silicon, Intel): `.zip` containing `VineflowerGUI.app`. The app is unsigned, so on first launch
+    right-click it and choose **Open**, or run `xattr -dr com.apple.quarantine VineflowerGUI.app`.
+
+To cut a release, push a tag such as `v1.0.0`. The `Release` workflow builds every artifact and publishes them.
+
 ## Build & run
 
 Requires JDK 21 or newer.
@@ -43,3 +56,8 @@ decompile in batches of 128 classes and can be cancelled between batches.
 | `decompile` | Vineflower integration (`DecompilerService`, `ArchiveContextSource`), options, export |
 | `ui` | Swing UI: main window, tree, editor tabs, dialogs |
 | `prefs` | Persistent settings via `java.util.prefs` |
+
+## License
+
+[Apache License 2.0](LICENSE). Bundled third-party components and their licenses are listed in
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
