@@ -7,7 +7,7 @@ The release jars bundle the following libraries. The JRE bundles also include an
 | Vineflower | Apache License 2.0 | https://github.com/Vineflower/vineflower |
 | FlatLaf | Apache License 2.0 | https://github.com/JFormDesigner/FlatLaf |
 | RSyntaxTextArea | BSD 3-Clause License | https://github.com/bobbylight/RSyntaxTextArea |
-| OpenJDK runtime (JRE bundles only, Eclipse Temurin) | GNU GPL v2 with the Classpath Exception | https://adoptium.net |
+| OpenJDK runtime (JRE bundles only: Eclipse Temurin, or the Microsoft Build of OpenJDK for Windows on ARM) | GNU GPL v2 with the Classpath Exception | https://adoptium.net, https://learn.microsoft.com/java/openjdk/ |
 
 ## RSyntaxTextArea: BSD 3-Clause License
 

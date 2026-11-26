@@ -76,6 +76,8 @@ jobs:
             label: windows-x64
           - os: windows-11-arm
             label: windows-aarch64
+            # Temurin has no JDK 25 build for Windows on ARM.
+            distribution: microsoft
           - os: macos-latest
             label: macos-aarch64
           - os: macos-26-intel
@@ -88,7 +90,7 @@ jobs:
 
       - uses: actions/setup-java@v6
         with:
-          distribution: temurin
+          distribution: ${{ matrix.distribution || 'temurin' }}
           java-version: ${{ env.JAVA_VERSION }}
 
       - uses: actions/download-artifact@v8
